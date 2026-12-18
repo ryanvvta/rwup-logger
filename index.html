@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111418">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<title>RWUP Logger</title>
+<style>
+  :root { --bg:#111418; --card:#1c2128; --line:#2d333b; --text:#e6edf3; --dim:#8b949e; --go:#2ea043; --stop:#da3633; --fuel:#d29922; --blue:#388bfd; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:17px/1.4 system-ui, Roboto, sans-serif; background:var(--bg); color:var(--text); padding:env(safe-area-inset-top) 0 80px; }
+  header { padding:14px 16px 6px; }
+  header .proj { color:var(--dim); font-size:14px; }
+  header .veh { font-size:22px; font-weight:700; }
+  .status { margin:8px 16px; padding:12px 14px; background:var(--card); border:1px solid var(--line); border-radius:12px; }
+  .status b { font-size:20px; }
+  .row { display:flex; justify-content:space-between; gap:8px; }
+  .dim { color:var(--dim); font-size:14px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:8px 16px; }
+  .big { border:0; border-radius:14px; padding:22px 10px; font-size:19px; font-weight:700; color:#fff; min-height:92px; }
+  .big small { display:block; font-weight:400; font-size:13px; opacity:.85; margin-top:4px; }
+  .go { background:var(--go); } .stop { background:var(--stop); } .fuel { background:var(--fuel); } .chg { background:var(--blue); } .alt { background:#444c56; }
+  .big:disabled { opacity:.3; }
+  .wide { grid-column:1 / 3; }
+  section.sheet { padding:12px 16px; }
+  h2 { margin:6px 0 12px; font-size:22px; }
+  label { display:block; margin:14px 0 6px; color:var(--dim); font-size:14px; }
+  select, input, textarea { width:100%; font-size:18px; padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--text); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { padding:10px 14px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--text); font-size:16px; }
+  .chip.on { background:var(--blue); border-color:var(--blue); color:#fff; }
+  .shot { display:block; width:100%; padding:18px; margin-top:8px; border:2px dashed var(--line); border-radius:12px; background:transparent; color:var(--text); font-size:17px; }
+  .thumbs { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .thumbs img { height:90px; border-radius:8px; }
+  .read { margin-top:12px; padding:12px; border-radius:12px; background:var(--card); border:1px solid var(--line); }
+  .read .val { font-size:28px; font-weight:700; }
+  .warn { color:#f0b72f; } .bad { color:#ff7b72; } .ok { color:#56d364; }
+  .actions { display:flex; gap:12px; margin-top:20px; }
+  .actions button { flex:1; padding:16px; font-size:18px; border-radius:12px; border:0; font-weight:700; }
+  .primary { background:var(--go); color:#fff; } .secondary { background:#444c56; color:#fff; }
+  .log { margin:8px 16px; }
+  .log div { padding:8px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .hidden { display:none !important; }
+  .banner { margin:8px 16px; padding:10px 12px; border-radius:10px; background:#3d2e00; color:#f0d675; font-size:14px; }
+  .spin { display:inline-block; width:16px; height:16px; border:2px solid var(--dim); border-top-color:transparent; border-radius:50%; animation:s 1s linear infinite; vertical-align:-3px; }
+  @keyframes s { to { transform:rotate(360deg); } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="app.js"></script>
+</body>
+</html>
