@@ -185,7 +185,7 @@ async function render() {
     <div class="log">${log.slice(0, 12).map(l => `<div class="${l.cls}">${fmtTime(l.t)} · ${esc(l.text)}</div>`).join('')}</div>
     <div class="log dim"><a href="#" id="refresh" style="color:var(--dim)">Refresh project settings</a></div>`;
   app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => openFlow(b.dataset.go));
-  if ($('#left')) $('#left').onclick = showLeft;
+  if ($('#left')) $('#left').onclick = () => showLeft();
   $('#emerg').onclick = showEmergency;
   $('#refresh').onclick = async e => { e.preventDefault(); try { await loadConfig(); addLog('Settings refreshed', 'ok'); } catch (x) { addLog('Could not refresh: ' + x.message, 'bad'); } render(); };
 }
@@ -288,21 +288,24 @@ function pctDone() {
   return tgt ? Math.round(done / tgt * 100) : 0;
 }
 
-async function showLeft() {
-  if (navigator.onLine) { try { await loadConfig(); } catch (e) {} }
+// Opens straight away with the figures the phone already has, then refreshes them in the background.
+async function showLeft(fresh) {
+  if (!fresh && navigator.onLine) {
+    loadConfig().then(() => { if ($('#dash')) showLeft(true); }, () => { const u = $('#dashupd'); if (u) u.textContent = 'Could not update (no signal?). Showing the last figures.'; });
+  }
   const p = (config.progress || []).slice().sort((a, b) => b.remaining - a.remaining);
   const days = config.deadline ? Math.ceil((new Date(config.deadline) - new Date()) / 86400000) : null;
   const rem = p.reduce((a, x) => a + x.remaining, 0);
   const fs = config.fuelSummary;
   $('#app').innerHTML = `<section class="sheet">
-    <h2>Dashboard</h2>
+    <h2 id="dash">Dashboard</h2>
     <div class="read"><div class="row"><b>All targets</b><b>${pctDone()}%</b></div>
       <div style="height:14px;background:var(--line);border-radius:7px;margin-top:8px;overflow:hidden"><div style="height:100%;width:${pctDone()}%;background:var(--fuel)"></div></div>
       <div class="dim" style="margin-top:4px">${leftSummary()}${days != null && days > 0 ? ` · ${days} days to deadline · about ${Math.round(rem / days)} km/day` : ''}</div></div>
     ${fs ? `<div class="read" style="margin-top:10px"><div class="row"><b>Fuel economy</b><span>${esc(fs.fills)} fills</span></div>
       <div class="row"><span class="dim">Last fill</span><span>${esc(fs.lastL100)} L/100km${fs.lastKmL ? ` · ${esc(fs.lastKmL)} km/L` : ''}${fs.lastTrip ? ` <span class="dim">(car showed ${esc(fs.lastTrip)} L/100km)</span>` : ''}</span></div>
       <div class="row"><span class="dim">Average</span><span>${esc(fs.avgL100)} L/100km${fs.avgKmL ? ` · ${esc(fs.avgKmL)} km/L` : ''}</span></div></div>` : ''}
-    <p class="dim">Updated ${config.synced ? fmtTime(config.synced) : 'when the phone last synced'}.</p>
+    <p class="dim" id="dashupd">Updated ${config.synced ? fmtTime(config.synced) : 'when the phone last synced'}${!fresh && navigator.onLine ? ' · <span class="spin"></span> getting the latest…' : '.'}</p>
     ${p.map(x => {
       const pct = x.target ? Math.min(100, Math.round(x.done / x.target * 100)) : 0;
       return `<div class="read" style="margin-top:10px">
@@ -366,8 +369,8 @@ function collectService() {
 
 const FLOWS = {
   start:        { title: 'Start drive', pick: true, shots: [{ kind: 'odometer', label: 'Photo of the odometer' }], fields: ['odo'] },
-  change:       { title: 'Change condition', pick: true, shots: [{ kind: 'odometer', label: 'Photo of the odometer now' }], fields: ['odo'] },
-  end:          { title: 'End drive', shots: [{ kind: 'odometer', label: 'Photo of the odometer' }], fields: ['odo'], note: true },
+  change:       { title: 'Change condition', pick: true, parked: true, shots: [{ kind: 'odometer', label: 'Photo of the odometer now' }], fields: ['odo'] },
+  end:          { title: 'End drive', split: true, shots: [{ kind: 'odometer', label: 'Photo of the odometer' }], fields: ['odo'], note: true },
   fuel:         { title: 'Fuel (filled to full)', rule: true,
                   shots: [{ kind: 'prefill', label: '1. BEFORE filling: photo of the cluster showing distance to empty and average fuel use', optional: true, ownRead: 'prefill' },
                           { kind: 'receipt', label: '2. AFTER filling: photo of the receipt (add more if it is long)', multi: true },
@@ -417,6 +420,7 @@ function openFlow(type) {
   const chips = (name, opts, val) => `<div class="chips" data-chips="${esc(name)}">${opts.map(o => `<button class="chip ${o === val ? 'on' : ''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
   app.innerHTML = `<section class="sheet">
     <h2>${esc(f.title)}</h2>
+    ${f.parked ? `<div class="read rule"><b>Pull over first</b><div>Don't use the phone while driving. If you'd rather not stop, carry on and use "End with a split" when you finish the drive.</div></div>` : ''}
     ${f.rule && config.refuelRule ? `<div class="read rule"><b>Refuel rule</b><div>${esc(config.refuelRule)}</div></div>` : ''}
     ${f.pick || type === 'note' || f.service || f.incident ? `<label>${f.service ? 'Done by' : 'Driver'}</label><select id="driver"><option value="">Choose driver…</option>${config.drivers.map(d => `<option ${d === st.driver ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>` : ''}
     ${f.pick ? `<label>Driving condition</label>${chips('condition', config.conditions.map(c => c.name), st.condition)}
@@ -424,6 +428,14 @@ function openFlow(type) {
                 <div id="trailerbox" style="display:${/tow/i.test(st.load) ? 'block' : 'none'}"><label>Trailer weight (kg)</label><input id="trailerKg" type="number" inputmode="numeric" value="${esc(cur.trailerKg != null && cur.trailerKg !== '' ? cur.trailerKg : ((config.loadKg || {})[st.load] || ''))}"></div>
                 ${config.tags.map(t => `<label>${esc(t.group)}${t.required ? '' : ' (optional)'}</label>${chips('tag:' + t.group, t.options, st.tags[t.group])}`).join('')}` : ''}
     ${type === 'end' && local.open && (config.conditions.find(c => c.name === local.open.condition) || {}).instances ? `<label>Instances passed (e.g. construction zones)</label><input id="instances" type="number" inputmode="numeric">` : ''}
+    ${f.split && local.open ? `<label class="chk"><input id="splitchk" type="checkbox"> End with a split: the road type or load changed during this drive</label>
+      <div id="splitbox" style="display:none">
+        <p class="dim">Started as <b>${esc(local.open.condition)} · ${esc(local.open.load)}</b>. Tell us about the last part, e.g. the drive home.</p>
+        <label>Km driven in the last part</label><input id="splitKm" type="number" inputmode="numeric" placeholder="e.g. 45">
+        <label>Last part: driving condition</label>${chips('splitcondition', config.conditions.map(c => c.name), '')}
+        <label>Last part: load</label>${chips('splitload', config.loads, local.open.load)}
+        <div id="splitTrailerBox" style="display:${/tow/i.test(local.open.load) ? 'block' : 'none'}"><label>Last part: trailer weight (kg)</label><input id="splitTrailerKg" type="number" inputmode="numeric" value="${esc(local.open.trailerKg || (config.loadKg || {})[local.open.load] || '')}"></div>
+      </div>` : ''}
     ${f.service ? serviceForm() : ''}
     ${f.incident ? incidentForm(f.incident) : ''}
     ${f.shots.map((s, i) => `<label>${esc(s.label)}</label><button class="shot" data-shot="${i}">📷 Take photo</button><div class="thumbs" id="th${i}"></div>`).join('')}
@@ -434,6 +446,8 @@ function openFlow(type) {
     <div class="actions"><button class="secondary" id="cancel">Cancel</button><button class="primary" id="save">Save</button></div>
   </section>`;
 
+  if (f.split && local.open) st.splitload = local.open.load;
+  if ($('#splitchk')) $('#splitchk').onchange = () => { $('#splitbox').style.display = $('#splitchk').checked ? 'block' : 'none'; };
   app.querySelectorAll('[data-incm]').forEach(g => g.onclick = e => { const b = e.target.closest('.chip'); if (b) { e.preventDefault(); b.classList.toggle('on'); } });
   app.querySelectorAll('[data-chips]').forEach(g => g.onclick = e => {
     const b = e.target.closest('.chip'); if (!b) return;
@@ -442,6 +456,7 @@ function openFlow(type) {
     g.querySelectorAll('.chip').forEach(x => x.classList.remove('on')); if (on) b.classList.add('on');
     if (name.startsWith('tag:')) { if (on) st.tags[name.slice(4)] = v; else delete st.tags[name.slice(4)]; }
     else st[name] = on ? v : '';
+    if (name === 'splitload' && $('#splitTrailerBox')) $('#splitTrailerBox').style.display = /tow/i.test(st.splitload) ? 'block' : 'none';
     if (name === 'load' && $('#trailerbox')) {
       const tow = /tow/i.test(st.load); $('#trailerbox').style.display = tow ? 'block' : 'none';
       if (tow && !$('#trailerKg').value) $('#trailerKg').value = (config.loadKg || {})[st.load] || '';
@@ -560,6 +575,13 @@ async function save(st, f) {
   const trailerKg = f.pick && /tow/i.test(st.load) ? (Number($('#trailerKg').value) || null) : (!f.pick && local.open ? local.open.trailerKg || null : null);
   if (f.pick && /tow/i.test(st.load) && !trailerKg) return say('Type the trailer weight in kg.');
   if (f.pick) { const miss = config.tags.filter(t => t.required && !st.tags[t.group]); if (miss.length) return say('Choose ' + miss.map(t => t.group).join(', ') + '.'); }
+  const wantSplit = !!($('#splitchk') && $('#splitchk').checked);
+  const splitKm = wantSplit ? Number($('#splitKm').value) : 0;
+  if (wantSplit && !(splitKm > 0)) return say('Type the km driven in the last part.');
+  if (wantSplit && !st.splitcondition) return say('Choose the driving condition for the last part.');
+  if (wantSplit && !st.splitload) return say('Choose the load for the last part.');
+  const splitTrailer = wantSplit && /tow/i.test(st.splitload) ? (Number($('#splitTrailerKg').value) || null) : null;
+  if (wantSplit && /tow/i.test(st.splitload) && !splitTrailer) return say('Type the trailer weight for the last part.');
   const missingShot = f.shots.find(s => !s.optional && !st.photos.some(p => p.kind === s.kind));
   if (missingShot) return say('Take the photo first: ' + missingShot.label.toLowerCase() + '.');
 
@@ -596,6 +618,22 @@ async function save(st, f) {
     incident: incident,
     photos: st.photos.map(p => ({ kind: p.kind, data: p.data, mime: p.mime }))
   };
+  if (wantSplit) {
+    const o = local.open || {};
+    if (ev.odo == null) { $('#save').disabled = false; return say('Type the end odometer below so the split can be worked out.'); }
+    const at = ev.odo - splitKm;
+    if (o.odo != null && at <= o.odo) { $('#save').disabled = false; return say(`That is more than the whole drive (${ev.odo - o.odo} km). Check the km of the last part.`); }
+    const t0 = o.time ? new Date(o.time).getTime() : null, t1 = new Date(ev.time).getTime();
+    const tAt = t0 && o.odo != null ? new Date(t0 + (t1 - t0) * (at - o.odo) / (ev.odo - o.odo)) : new Date(t1 - 60000);
+    const chg = {
+      id: uuid(), seq: ev.seq, type: 'change', time: tAt.toISOString(), driver: ev.driver, condition: st.splitcondition, load: st.splitload,
+      tags: ev.tags, trailerKg: splitTrailer, odo: at, odoSource: 'split entered at end of drive (' + splitKm + ' km last part)',
+      note: 'Split entered at end of drive; time estimated from km', lat: null, lng: null, photos: []
+    };
+    ev.seq = ev.seq + 1;
+    ev.condition = st.splitcondition; ev.load = st.splitload; ev.trailerKg = splitTrailer;
+    await DB.put(chg);
+  }
   await DB.put(ev);
   if (st.type === 'service') LS.set('svdraft', {});
 
@@ -614,6 +652,6 @@ async function save(st, f) {
 
 // ------------------------------------------------------------ boot
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 render();
 if (LS.get('api', '')) loadConfig().then(render, e => { $('#app').innerHTML = `<section class="sheet"><h2>Can't reach the office sheet</h2><p class="bad">${esc(e.message)}</p><p>Check signal and reopen the app.</p></section>`; }).then(flush);
