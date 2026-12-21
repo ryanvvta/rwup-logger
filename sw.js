@@ -1,6 +1,6 @@
 // Caches the app shell so it opens with no signal. Data is queued by app.js in IndexedDB.
-const CACHE = 'rwup-v1';
-const SHELL = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.svg'];
+const CACHE = 'rwup-v4';
+const SHELL = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.svg', 'logo.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

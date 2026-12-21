@@ -90,12 +90,13 @@ function adoptServerState(s) {
 async function flush() {
   if (sending || !navigator.onLine) return;
   sending = true;
+  let sentAny = false;
   try {
     const items = (await DB.all()).sort((a, b) => a.seq - b.seq);
     for (const ev of items) {
       try {
         const j = await api({ action: 'submit', event: ev }, 120000);
-        await DB.del(ev.id);
+        await DB.del(ev.id); sentAny = true;
         if (j.check) addLog(label(ev.type) + ' sent, but check: ' + j.check, 'warn');
         else addLog(label(ev.type) + ' sent' + (ev.odo != null ? ' (' + ev.odo + ' km)' : ''), 'ok');
       } catch (e) {
@@ -103,7 +104,11 @@ async function flush() {
         break; // keep order; retry later
       }
     }
-  } finally { sending = false; render(); }
+  } finally {
+    sending = false;
+    if (sentAny) { try { await loadConfig(); } catch (e) {} }
+    render();
+  }
 }
 
 window.addEventListener('online', flush);
@@ -116,7 +121,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&am
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(16).slice(2));
 const fmtTime = iso => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const isBev = () => config && config.vehicle.powertrain === 'BEV';
-function label(t) { return { start: 'Start drive', change: 'Condition change', end: 'End drive', fuel: 'Fuel', charge_start: 'Charge start', charge_end: 'Charge end', note: 'Note' }[t] || t; }
+function label(t) { return { service: 'Service measurements', start: 'Start drive', change: 'Condition change', end: 'End drive', fuel: 'Fuel', charge_start: 'Charge start', charge_end: 'Charge end', note: 'Note' }[t] || t; }
 
 function getPosition() {
   return new Promise(res => {
@@ -156,7 +161,7 @@ async function render() {
   const o = local.open, c = local.charge;
   const bev = isBev();
   app.innerHTML = `
-    <header><div class="proj">${esc(config.project)}</div><div class="veh">${esc(config.vehicle.name)} <span class="dim">${esc(config.vehicle.role)}</span></div></header>
+    <header><img class="logo" src="logo.svg" alt="VVTA"><div class="proj">${esc(config.project)}</div><div class="veh">${esc(config.vehicle.name)} <span class="dim">${esc(config.vehicle.role)}</span></div></header>
     ${q.length ? `<div class="banner">${q.length} entr${q.length > 1 ? 'ies' : 'y'} waiting to send${navigator.onLine ? ' <span class="spin"></span>' : ' (no signal, will send automatically)'}</div>` : ''}
     <div class="status">
       <div class="row"><span class="dim">Odometer</span><b>${local.lastOdo != null ? esc(local.lastOdo) + ' km' : '—'}</b></div>
@@ -173,11 +178,86 @@ async function render() {
                  : `<button class="big chg" data-go="charge_start" ${o ? '' : ''}>Start charging<small>cluster photo (SOC %)</small></button>`)
             : `<button class="big fuel" data-go="fuel">Fuel<small>receipt + odometer</small></button>`}
       <button class="big alt" data-go="note">Note / issue<small>no photo needed</small></button>
+      ${config.service ? `<button class="big alt wide" data-go="service" style="${serviceWarn() ? 'background:var(--fuel)' : ''}">Service measurements<small>${esc(serviceLine())}</small></button>` : ''}
+      ${(config.progress || []).length ? `<button class="big alt wide" id="left">What's left<small>${leftSummary()}</small></button>` : ''}
     </div>
     <div class="log">${log.slice(0, 12).map(l => `<div class="${l.cls}">${fmtTime(l.t)} · ${esc(l.text)}</div>`).join('')}</div>
     <div class="log dim"><a href="#" id="refresh" style="color:var(--dim)">Refresh project settings</a></div>`;
   app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => openFlow(b.dataset.go));
+  if ($('#left')) $('#left').onclick = showLeft;
   $('#refresh').onclick = async e => { e.preventDefault(); try { await loadConfig(); addLog('Settings refreshed', 'ok'); } catch (x) { addLog('Could not refresh: ' + x.message, 'bad'); } render(); };
+}
+
+// ------------------------------------------------------------ what's left
+
+function serviceLine() {
+  const sv = config.service; if (!sv) return '';
+  const odo = local.lastOdo || 0, to = sv.dueAt - odo;
+  return to <= 0 ? `Due now (was due at ${sv.dueAt.toLocaleString()} km)` : `Next due at ${sv.dueAt.toLocaleString()} km, in ${to.toLocaleString()} km`;
+}
+function serviceWarn() { const sv = config.service; return sv && (sv.dueAt - (local.lastOdo || 0)) <= sv.warnKm; }
+
+function leftSummary() {
+  const p = config.progress || [];
+  const rem = p.reduce((a, x) => a + x.remaining, 0), tgt = p.reduce((a, x) => a + x.target, 0);
+  return `${rem.toLocaleString()} km to go of ${tgt.toLocaleString()}`;
+}
+
+function showLeft() {
+  const p = (config.progress || []).slice().sort((a, b) => b.remaining - a.remaining);
+  const days = config.deadline ? Math.ceil((new Date(config.deadline) - new Date()) / 86400000) : null;
+  const rem = p.reduce((a, x) => a + x.remaining, 0);
+  $('#app').innerHTML = `<section class="sheet">
+    <h2>What's left</h2>
+    <p class="dim">${leftSummary()}${days != null && days > 0 ? ` · ${days} days to deadline · about ${Math.round(rem / days)} km/day` : ''}. Updated when the phone last synced.</p>
+    ${p.map(x => {
+      const pct = x.target ? Math.min(100, Math.round(x.done / x.target * 100)) : 0;
+      return `<div class="read" style="margin-top:10px">
+        <div class="row"><b>${esc([x.condition, x.load, x.tag].filter(Boolean).join(' · '))}</b><span class="${x.remaining ? '' : 'ok'}">${x.remaining ? x.remaining + ' km left' : 'Done'}</span></div>
+        <div style="height:10px;background:var(--line);border-radius:5px;margin-top:8px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${x.remaining ? 'var(--fuel)' : 'var(--go)'}"></div></div>
+        <div class="dim" style="margin-top:4px">${x.done} of ${x.target} km</div></div>`;
+    }).join('')}
+    <div class="actions"><button class="secondary" id="back">Back</button></div></section>`;
+  $('#back').onclick = () => render();
+}
+
+// ------------------------------------------------------------ service form
+
+const WHEELS = [['FL', 'Front left'], ['FR', 'Front right'], ['RL', 'Rear left'], ['RR', 'Rear right']];
+
+function serviceForm() {
+  const cell = name => `<input class="mm" data-sv="${name}" type="number" inputmode="decimal" step="0.1" placeholder="mm">`;
+  return `
+    <h3 class="sec">Brake pads (mm)</h3>
+    <p class="dim">8 pads: inner and outer on each wheel, measured at lead, centre and trail.</p>
+    ${WHEELS.map(([w, name]) => `<div class="read"><b>${name}</b>
+      <table class="mmgrid"><tr><th></th><th>Lead</th><th>Centre</th><th>Trail</th></tr>
+      ${['inner', 'outer'].map(sd => `<tr><td>${sd === 'inner' ? 'Inner' : 'Outer'}</td>${[0, 1, 2].map(i => `<td>${cell(`pad.${w}.${sd}.${i}`)}</td>`).join('')}</tr>`).join('')}
+      </table></div>`).join('')}
+    <h3 class="sec">Oil</h3>
+    <label>Fluid</label><select data-svf="fluid"><option>Engine oil</option><option>Reduction gear oil</option><option>Transmission oil</option><option>Other</option></select>
+    <label>Exact quantity drained (litres)</label><input data-svf="oilQty" type="number" inputmode="decimal" step="0.01" placeholder="e.g. 5.35">
+    <label>ALS sample bottle / label number</label><input data-svf="sampleId" type="text" placeholder="as written on the ALS bottle">
+    <label class="chk"><input data-svf="sentToAls" type="checkbox"> Sample sent to ALS Brisbane</label>
+    <h3 class="sec">Tyres – tread depth (mm)</h3>
+    <div class="read"><table class="mmgrid"><tr><th></th><th>Inner</th><th>Centre</th><th>Outer</th></tr>
+      ${WHEELS.map(([w, name]) => `<tr><td>${w}</td>${[0, 1, 2].map(i => `<td>${cell(`tyre.${w}.${i}`)}</td>`).join('')}</tr>`).join('')}
+    </table></div>
+    <label>Tyre pressures (optional, e.g. FL 36 FR 36 RL 38 RR 38)</label><input data-svf="pressures" type="text">
+    <h3 class="sec">Photos</h3>`;
+}
+
+function collectService() {
+  const out = { pads: {}, tyres: {}, blank: 0 };
+  document.querySelectorAll('[data-sv]').forEach(el => {
+    const parts = el.dataset.sv.split('.'); const v = el.value.trim() === '' ? null : Number(el.value);
+    if (v == null) out.blank++;
+    if (parts[0] === 'pad') { const [, w, sd, i] = parts; out.pads[w] = out.pads[w] || { inner: [null, null, null], outer: [null, null, null] }; out.pads[w][sd][+i] = v; }
+    else { const [, w, i] = parts; out.tyres[w] = out.tyres[w] || [null, null, null]; out.tyres[w][+i] = v; }
+  });
+  document.querySelectorAll('[data-svf]').forEach(el => { out[el.dataset.svf] = el.type === 'checkbox' ? el.checked : (el.value.trim() === '' ? null : (el.type === 'number' ? Number(el.value) : el.value.trim())); });
+  if (out.oilQty == null) out.blank++;
+  return out;
 }
 
 // ------------------------------------------------------------ flows
@@ -189,6 +269,12 @@ const FLOWS = {
   fuel:         { title: 'Fuel (filled to full)', shots: [{ kind: 'receipt', label: 'Photo of the receipt (add more if it is long)', multi: true }, { kind: 'odometer', label: 'Photo of the odometer (skip if it is in the receipt photo)', optional: true }], fields: ['litres', 'price_per_litre', 'total_cost', 'station', 'doc_number', 'odo'] },
   charge_start: { title: 'Start charging', shots: [{ kind: 'cluster', label: 'Photo of the cluster showing battery %' }], fields: ['soc', 'odo'] },
   charge_end:   { title: 'Stop charging', shots: [{ kind: 'cluster', label: 'Photo of the cluster showing battery %' }, { kind: 'charger', label: 'Photo of the charger screen (optional, for kWh)', optional: true }], fields: ['soc', 'kwh', 'total_cost', 'chargerType'] },
+  service:      { title: 'Service measurements', service: true, readKinds: ['odometer'],
+                  shots: [{ kind: 'odometer', label: 'Photo of the odometer' },
+                          { kind: 'pads', label: 'Photos of the brake pads (one per wheel, add as many as needed)', multi: true, optional: true },
+                          { kind: 'tyres', label: 'Photos of the tyres (one per tyre, add as many as needed)', multi: true, optional: true },
+                          { kind: 'oil', label: 'Photo of the oil sample label (optional)', optional: true }],
+                  fields: ['odo'], note: true },
   note:         { title: 'Note or issue', shots: [{ kind: 'issue', label: 'Photo (optional)', optional: true }], fields: [], note: true }
 };
 
@@ -212,15 +298,16 @@ function openFlow(type) {
   const chips = (name, opts, val) => `<div class="chips" data-chips="${esc(name)}">${opts.map(o => `<button class="chip ${o === val ? 'on' : ''}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
   app.innerHTML = `<section class="sheet">
     <h2>${esc(f.title)}</h2>
-    ${f.pick || type === 'note' ? `<label>Driver</label><select id="driver"><option value="">Choose driver…</option>${config.drivers.map(d => `<option ${d === st.driver ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>` : ''}
+    ${f.pick || type === 'note' || f.service ? `<label>${f.service ? 'Done by' : 'Driver'}</label><select id="driver"><option value="">Choose driver…</option>${config.drivers.map(d => `<option ${d === st.driver ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>` : ''}
     ${f.pick ? `<label>Driving condition</label>${chips('condition', config.conditions.map(c => c.name), st.condition)}
                 <label>Load / ballast</label>${chips('load', config.loads, st.load)}
                 ${config.tags.map(t => `<label>${esc(t.group)}${t.required ? '' : ' (optional)'}</label>${chips('tag:' + t.group, t.options, st.tags[t.group])}`).join('')}` : ''}
     ${type === 'end' && local.open && (config.conditions.find(c => c.name === local.open.condition) || {}).instances ? `<label>Instances passed (e.g. construction zones)</label><input id="instances" type="number" inputmode="numeric">` : ''}
+    ${f.service ? serviceForm() : ''}
     ${f.shots.map((s, i) => `<label>${esc(s.label)}</label><button class="shot" data-shot="${i}">📷 Take photo</button><div class="thumbs" id="th${i}"></div>`).join('')}
     <div id="readbox"></div>
     <div id="fields">${f.fields.map(k => fieldHtml(k)).join('')}</div>
-    ${f.note ? `<label>${type === 'end' ? 'Notes: route, issues noticed (optional)' : 'What happened?'}</label><textarea id="note" rows="3"></textarea>` : ''}
+    ${f.note ? `<label>${type === 'end' ? 'Notes: route, issues noticed (optional)' : f.service ? 'Service notes (optional)' : 'What happened?'}</label><textarea id="note" rows="3"></textarea>` : ''}
     <div id="msg"></div>
     <div class="actions"><button class="secondary" id="cancel">Cancel</button><button class="primary" id="save">Save</button></div>
   </section>`;
@@ -243,12 +330,23 @@ function openFlow(type) {
     const s = f.shots[shotIdx];
     const p = await shrink(file); p.kind = s.kind;
     if (!s.multi) st.photos = st.photos.filter(x => x.kind !== s.kind);
-    st.photos.push(p);
+    st.photos.push(p); st.lastKind = s.kind;
     $('#th' + shotIdx).innerHTML = st.photos.filter(x => x.kind === s.kind).map(x => `<img src="${x.preview}">`).join('');
     app.querySelector(`[data-shot="${shotIdx}"]`).textContent = s.multi ? '📷 Add another photo' : '📷 Retake photo';
     readNow(st, f);
   };
 
+  if (f.service) {
+    // Keeps typed measurements if the app is closed mid-service. Photos are not kept.
+    const draft = LS.get('svdraft', {});
+    document.querySelectorAll('[data-sv],[data-svf],#note').forEach(el => {
+      const k = el.dataset.sv || el.dataset.svf || 'note';
+      if (draft[k] != null) { if (el.type === 'checkbox') el.checked = draft[k]; else el.value = draft[k]; }
+      el.addEventListener('input', () => { const d = LS.get('svdraft', {}); d[k] = el.type === 'checkbox' ? el.checked : el.value; LS.set('svdraft', d); });
+      el.addEventListener('change', () => { const d = LS.get('svdraft', {}); d[k] = el.type === 'checkbox' ? el.checked : el.value; LS.set('svdraft', d); });
+    });
+    if (Object.keys(draft).length) $('#msg').innerHTML = '<p class="dim">Measurements from your unfinished service were restored. Retake any photos.</p>';
+  }
   $('#cancel').onclick = () => render();
   $('#save').onclick = () => save(st, f);
 }
@@ -262,12 +360,14 @@ function fieldHtml(k) {
 async function readNow(st, f) {
   const needed = f.shots.filter(s => !s.optional).every(s => st.photos.some(p => p.kind === s.kind));
   if (!needed || !f.fields.length) return;
+  if (f.readKinds && st.lastKind && !f.readKinds.includes(st.lastKind)) return;
   const box = $('#readbox');
   if (!navigator.onLine) { box.innerHTML = `<div class="read warn">No signal. Type the figures below if you can, or leave them blank and the office copy will read the photo when it sends.</div>`; return; }
   box.innerHTML = `<div class="read"><span class="spin"></span> Reading photo…</div>`;
   try {
     const kind = st.type === 'fuel' ? 'fuel' : (st.type.startsWith('charge') ? 'cluster_soc' : 'odometer');
-    const j = await api({ action: 'read', kind, photos: st.photos.map(p => ({ kind: p.kind, data: p.data, mime: p.mime })) }, 45000);
+    const ph = st.photos.filter(p => !f.readKinds || f.readKinds.includes(p.kind));
+    const j = await api({ action: 'read', kind, photos: ph.map(p => ({ kind: p.kind, data: p.data, mime: p.mime })) }, 45000);
     const r = j.read; st.read = r;
     f.fields.forEach(k => {
       const d = FIELD[k]; const el = document.querySelector(`[data-f="${k}"]`);
@@ -288,7 +388,12 @@ async function readNow(st, f) {
 async function save(st, f) {
   const msg = $('#msg'); const say = (t, c) => msg.innerHTML = `<p class="${c || 'bad'}">${esc(t)}</p>`;
   const drv = $('#driver'); if (drv) st.driver = drv.value;
-  if ((f.pick || st.type === 'note') && !st.driver) return say('Choose the driver.');
+  if ((f.pick || st.type === 'note' || f.service) && !st.driver) return say(f.service ? 'Choose who did the service.' : 'Choose the driver.');
+  let service = null;
+  if (f.service) {
+    service = collectService();
+    if (service.blank && !st.confirmedBlank) { st.confirmedBlank = true; return say(`${service.blank} measurements are blank. Fill them in, or tap Save again to save without them.`, 'warn'); }
+  }
   if (f.pick && !st.condition) return say('Choose the driving condition.');
   if (f.pick && !st.load) return say('Choose the load.');
   if (f.pick) { const miss = config.tags.filter(t => t.required && !st.tags[t.group]); if (miss.length) return say('Choose ' + miss.map(t => t.group).join(', ') + '.'); }
@@ -322,12 +427,14 @@ async function save(st, f) {
     note: $('#note') ? $('#note').value.trim() : '',
     lat: pos ? pos.lat : null, lng: pos ? pos.lng : null, acc: pos ? pos.acc : null,
     read: st.read || null,
+    service: service,
     photos: st.photos.map(p => ({ kind: p.kind, data: p.data, mime: p.mime }))
   };
   await DB.put(ev);
+  if (st.type === 'service') LS.set('svdraft', {});
 
   // Update the phone's own view straight away, so drivers can carry on offline.
-  if (ev.driver) local.driver = ev.driver;
+  if (ev.driver && st.type !== 'service') local.driver = ev.driver;
   if (ev.odo != null) local.lastOdo = Math.max(local.lastOdo || 0, ev.odo);
   if (st.type === 'start' || st.type === 'change') local.open = { condition: ev.condition, load: ev.load, tags: ev.tags, driver: ev.driver, odo: ev.odo, time: ev.time };
   if (st.type === 'end') local.open = null;

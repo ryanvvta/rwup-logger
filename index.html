@@ -3,15 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#111418">
+<meta name="theme-color" content="#111111">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
-<title>RWUP Logger</title>
+<title>VVTA RWUP Logger</title>
 <style>
-  :root { --bg:#111418; --card:#1c2128; --line:#2d333b; --text:#e6edf3; --dim:#8b949e; --go:#2ea043; --stop:#da3633; --fuel:#d29922; --blue:#388bfd; }
+  :root { --bg:#111111; --card:#1d1d1d; --line:#333333; --text:#f2f2f2; --dim:#9a9a9a; --go:#2ea043; --stop:#da3633; --fuel:#F28C1E; --blue:#F28C1E; }
   * { box-sizing:border-box; }
   body { margin:0; font:17px/1.4 system-ui, Roboto, sans-serif; background:var(--bg); color:var(--text); padding:env(safe-area-inset-top) 0 80px; }
-  header { padding:14px 16px 6px; }
+  header { padding:14px 16px 6px; border-bottom:3px solid var(--fuel); margin-bottom:4px; }
+  header .logo { height:30px; display:block; margin-bottom:8px; }
   header .proj { color:var(--dim); font-size:14px; }
   header .veh { font-size:22px; font-weight:700; }
   .status { margin:8px 16px; padding:12px 14px; background:var(--card); border:1px solid var(--line); border-radius:12px; }
@@ -42,6 +43,13 @@
   .primary { background:var(--go); color:#fff; } .secondary { background:#444c56; color:#fff; }
   .log { margin:8px 16px; }
   .log div { padding:8px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  h3.sec { margin:26px 0 4px; font-size:19px; border-bottom:2px solid var(--fuel); padding-bottom:4px; }
+  table.mmgrid { width:100%; border-collapse:collapse; margin-top:6px; }
+  table.mmgrid th { color:var(--dim); font-weight:400; font-size:13px; text-align:center; }
+  table.mmgrid td { padding:3px; } table.mmgrid td:first-child { color:var(--dim); font-size:14px; width:52px; }
+  input.mm { padding:10px 6px; text-align:center; font-size:17px; }
+  label.chk { display:flex; align-items:center; gap:10px; color:var(--text); font-size:17px; margin-top:16px; }
+  label.chk input { width:24px; height:24px; }
   .hidden { display:none !important; }
   .banner { margin:8px 16px; padding:10px 12px; border-radius:10px; background:#3d2e00; color:#f0d675; font-size:14px; }
   .spin { display:inline-block; width:16px; height:16px; border:2px solid var(--dim); border-top-color:transparent; border-radius:50%; animation:s 1s linear infinite; vertical-align:-3px; }
